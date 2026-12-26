@@ -58,7 +58,7 @@ def _truncate(value):
 class EventLogger:
     """Thread-safe JSON Lines writer for honeypot events."""
 
-    def __init__(self, log_path, sensor="honeypot-01", echo=False):
+    def __init__(self, log_path, sensor="maplepot-01", echo=False):
         self.log_path = Path(log_path)
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.sensor = sensor
