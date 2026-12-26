@@ -1,6 +1,6 @@
-# honeypot-siem-lab
+# MaplePot
 
-A **SIEM built from scratch in Python**, monitoring a honeypot that is
+**MaplePot** is a **SIEM built from scratch in Python**, monitoring a honeypot that is
 exposed to the real internet. The honeypot pretends to be vulnerable services
 (SSH, Telnet, HTTP), records everything attackers do, and ships those events to
 the SIEM. The SIEM collects them, enriches them with geolocation and threat
