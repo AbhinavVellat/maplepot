@@ -31,6 +31,9 @@ data/
 # GeoIP databases -- MaxMind's license forbids redistributing them
 *.mmdb
 
+# Personal study notes (PDF explainers) -- kept locally, never published
+*.pdf
+
 # ---------------------------------------------------------------
 # Python
 # ---------------------------------------------------------------
