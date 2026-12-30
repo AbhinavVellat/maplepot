@@ -235,6 +235,8 @@ class FakeShell:
 
     def _run_pipeline(self, tokens: list[str], result: ShellResult) -> str:
         stages = self._split(tokens, {"|"})
+        if not stages:  # e.g. a bare "|", which bash rejects
+            return "-bash: syntax error near unexpected token `|'\n"
         text = self._run(stages[0], result)
         for stage in stages[1:]:
             text = self._filter(stage, text)
