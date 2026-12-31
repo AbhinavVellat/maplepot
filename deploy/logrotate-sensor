@@ -1,0 +1,15 @@
+# logrotate config for the honeypot event log.
+# Install: sudo cp deploy/logrotate-sensor /etc/logrotate.d/sensor
+# Check:   sudo logrotate -d /etc/logrotate.d/sensor
+# No copytruncate needed: the event logger reopens the file for every event.
+
+/opt/sensor/logs/events.jsonl {
+    daily
+    rotate 30
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 sensor sensor
+    su sensor sensor
+}

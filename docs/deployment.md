@@ -143,7 +143,103 @@ writes its own logs, so attackers there are never banned. Their activity is the 
 
 
 
-## 3. Lessons learned
+## 3. Honeypot deployment
+The honeypot was brought up in two phases: first tested where only the server itself could
+reach it, then made permanent and pointed at port 22. It never runs as root.
+```
+Internet ──► port 22 ──(iptables redirect)──► port 2222 ──► sensor.service (user: sensor, sandboxed)
+                                                              └─► /opt/sensor/logs/events.jsonl
+Admin    ──► port <ADMIN_PORT> ──► real sshd (key-only, fail2ban)
+```
+
+### Step 1: Service account and folders
+```bash
+sudo apt install -y python3-venv git
+sudo useradd --system --create-home --home-dir /opt/sensor --shell /usr/sbin/nologin sensor
+sudo mkdir -p /opt/sensor/logs /opt/sensor/data
+sudo chown -R sensor:sensor /opt/sensor
+```
+`sensor` has no password, no login shell and no sudo. If an attacker ever found a bug in the
+honeypot, they would be stuck in an account that can do almost nothing.
+
+### Step 2: Code, virtual environment and tests
+```bash
+sudo -u sensor git clone https://github.com/AbhinavVellat/maplepot.git /opt/sensor/app
+sudo -u sensor python3 -m venv /opt/sensor/venv
+sudo -u sensor /opt/sensor/venv/bin/pip install -r /opt/sensor/app/requirements.txt
+sudo -u sensor bash -c 'cd /opt/sensor/app && /opt/sensor/venv/bin/python -m pytest -q'
+```
+A virtual environment is required, not optional: Ubuntu 24.04 blocks `pip` from installing into
+the system Python (PEP 668). The full test suite was run on the server itself to prove the code
+works on its Python 3.12 and 1 GB of RAM, not just on the development PC and in CI.
+
+### Step 3: Host key and real host values
+```bash
+sudo -u sensor ssh-keygen -t ed25519 -f /opt/sensor/data/host_key -N "" -q
+hostname; uname -r; uname -v; grep -m1 "model name" /proc/cpuinfo; grep "^VERSION=" /etc/os-release
+```
+The honeypot gets its own Ed25519 key, the same type a real Ubuntu server offers. The real
+host values are copied so the fake shell's `uname -a` agrees with what scanners can see from outside.
+
+### Step 4: Private settings file
+The values go into `/opt/sensor/.env` (template: [`.env.example`](../.env.example)), locked with
+`sudo chmod 600 /opt/sensor/.env`. They never enter the repository. Values with spaces or a leading
+`#`, such as the kernel build string, must be quoted, or they are read as a comment and silently dropped.
+
+### Step 5: Test where only the server can reach it
+```bash
+sudo -u sensor bash -c 'set -a; . /opt/sensor/.env; set +a; cd /opt/sensor/app && /opt/sensor/venv/bin/python -m honeypot.ssh_honeypot'
+ssh -p 2222 root@127.0.0.1        # from a second session
+```
+Port 2222 is closed in both firewalls at this point, so only the server could connect. The login,
+the real host values in `uname -a`, and the `logout` event in the log were all confirmed.
+
+### Step 6: systemd service
+```bash
+sudo cp /opt/sensor/app/deploy/sensor.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now sensor
+sudo systemctl kill sensor; sleep 7; systemctl is-active sensor     # proves it restarts itself
+```
+The unit ([`deploy/sensor.service`](../deploy/sensor.service)) starts the honeypot at boot, restarts
+it if it stops, and adds a sandbox on top of the unprivileged user:
+| Setting | What it protects against |
+|---|---|
+| `User=sensor` + `CapabilityBoundingSet=` | The process has no root powers at all |
+| `ProtectSystem=strict` + `ReadWritePaths` | The disk is read-only except the log and key folders |
+| `ProtectHome=yes` | The admin account's home folder and SSH keys are invisible to it |
+| `NoNewPrivileges=yes` | It can never gain more rights, even through setuid programs |
+| `MemoryMax=300M` + `TasksMax=200` | A connection flood cannot exhaust the server's memory or threads |
+
+### Step 7: Go live with a firewall redirect
+```bash
+sudo iptables -L INPUT -n --line-numbers                      # find the REJECT line (N)
+sudo iptables -I INPUT N -p tcp --dport 2222 -m conntrack --ctstate DNAT -j ACCEPT
+sudo iptables -t nat -A PREROUTING -p tcp --dport 22 -j REDIRECT --to-ports 2222
+sudo netfilter-persistent save
+```
+Ports below 1024 normally need root, so instead of giving the honeypot root, the firewall forwards
+port 22 to 2222. The `ctstate DNAT` match only accepts traffic that arrived through that redirect:
+a direct connection to 2222 is still rejected, even if the cloud Security List were ever opened by mistake.
+The final check was a login from an outside PC to plain port 22, which appeared in the event log.
+To take the honeypot off the internet at any time, delete the redirect:
+```bash
+sudo iptables -t nat -D PREROUTING -p tcp --dport 22 -j REDIRECT --to-ports 2222
+```
+
+### Step 8: Log rotation
+```bash
+sudo cp /opt/sensor/app/deploy/logrotate-sensor /etc/logrotate.d/sensor
+sudo logrotate -d /etc/logrotate.d/sensor                    # dry run, changes nothing
+```
+[`deploy/logrotate-sensor`](../deploy/logrotate-sensor) starts a new file daily and keeps 30 compressed
+days, so attack traffic can never fill the disk. No `copytruncate` is needed, because the event
+logger reopens the file for every event. `su sensor sensor` is required because the log folder
+belongs to `sensor`, not root.
+
+
+
+
+## 4. Lessons learned
 - **Check the running state, not the form.** Changing the availability domain in the console
   silently reset the shape to a paid default (`VM.Standard.E5.Flex`). It was only caught by
   checking the instance page after launch. The instance was terminated and rebuilt on an
@@ -154,3 +250,8 @@ writes its own logs, so attackers there are never banned. Their activity is the 
   availability domain in the region. The x86 micro shape was the fallback.
 - **Sign-up fraud checks are strict.** Account creation failed repeatedly while a VPN was
   active; it succeeded on a normal connection.
+- **Silent commands still need checking.** `useradd`, `mkdir` and `chown` print nothing on
+  success, so each was confirmed with `id` and `ls` before moving on.
+- **A moved SSH server changes the host key on port 22.** Clients that had connected before
+  needed `ssh-keygen -R <PUBLIC_IP>` to forget the old fingerprint, while the admin port's entry,
+  stored separately as `[IP]:port`, was unaffected.

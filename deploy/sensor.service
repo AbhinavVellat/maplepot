@@ -1,0 +1,42 @@
+# systemd unit for the SSH honeypot.
+# Install: sudo cp deploy/sensor.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now sensor
+# Settings live in /opt/sensor/.env (see .env.example). Port 22 reaches it
+# through an iptables redirect, so it never needs root (docs/deployment.md).
+
+[Unit]
+Description=SSH sensor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sensor
+Group=sensor
+WorkingDirectory=/opt/sensor/app
+EnvironmentFile=/opt/sensor/.env
+ExecStart=/opt/sensor/venv/bin/python -m honeypot.ssh_honeypot
+Restart=always
+RestartSec=5
+
+# Sandbox: even if the code had a bug, the process can do almost nothing
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/opt/sensor/logs /opt/sensor/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+# Resource limits: protect the 1 GB server from floods
+MemoryMax=300M
+TasksMax=200
+
+[Install]
+WantedBy=multi-user.target
